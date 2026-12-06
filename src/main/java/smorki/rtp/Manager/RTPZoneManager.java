@@ -2,9 +2,7 @@ package smorki.rtp.Manager;
 
 import com.sk89q.worldedit.bukkit.BukkitAdapter;
 import com.sk89q.worldedit.math.BlockVector3;
-import com.sk89q.worldedit.world.World;
 import com.sk89q.worldguard.WorldGuard;
-import com.sk89q.worldguard.protection.ApplicableRegionSet;
 import com.sk89q.worldguard.protection.managers.RegionManager;
 import com.sk89q.worldguard.protection.regions.ProtectedRegion;
 import com.sk89q.worldguard.protection.regions.RegionContainer;
@@ -22,6 +20,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import me.clip.placeholderapi.expansion.PlaceholderExpansion;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -30,9 +29,6 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
-import org.bukkit.plugin.Plugin;
-import org.bukkit.potion.PotionEffect;
-import org.bukkit.potion.PotionEffectType;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import smorki.rtp.Hex;
@@ -41,107 +37,106 @@ import smorki.rtp.RTP;
 public class RTPZoneManager implements Listener {
     private final RTP plugin;
     private final RTPManager rtpManager;
-    private final Map<String, RTPZone> rtpZones;
-    private final Map<String, ZoneGlobalTimer> zoneTimers;
-    private final Map<UUID, String> playerZone;
-    private final Random random;
+    private final Map<String, RTPZone> rtpZones = new HashMap<>();
+    private final Map<String, ZoneGlobalTimer> zoneTimers = new ConcurrentHashMap<>();
+    private final Map<UUID, String> playerZone = new ConcurrentHashMap<>();
+    private final Random random = new Random();
     private RTPExpansion expansion;
 
     public RTPZoneManager(RTP plugin, RTPManager rtpManager) {
         this.plugin = plugin;
         this.rtpManager = rtpManager;
-        this.rtpZones = new HashMap<>();
-        this.zoneTimers = new ConcurrentHashMap<>();
-        this.playerZone = new ConcurrentHashMap<>();
-        this.random = new Random();
-        this.loadRTPZones();
-        this.registerPlaceholderAPI();
-        this.registerEvents();
-        this.startAllZoneTimers();
+        loadRTPZones();
+        registerPlaceholderAPI();
+        registerEvents();
+        startAllZoneTimers();
     }
 
     private void registerEvents() {
-        this.plugin.getServer().getPluginManager().registerEvents(this, this.plugin);
+        plugin.getServer().getPluginManager().registerEvents(this, plugin);
     }
 
     private void registerPlaceholderAPI() {
         if (Bukkit.getPluginManager().getPlugin("PlaceholderAPI") != null) {
-            this.expansion = new RTPExpansion();
-            this.expansion.register();
+            expansion = new RTPExpansion();
+            expansion.register();
         }
     }
 
     private void loadRTPZones() {
-        this.rtpZones.clear();
-        if (!this.plugin.getConfig().contains("rtp-zones")) {
-            return;
-        }
-        ConfigurationSection zonesSection = this.plugin.getConfig().getConfigurationSection("rtp-zones");
+        rtpZones.clear();
+
+        ConfigurationSection zonesSection = plugin.getConfig().getConfigurationSection("rtp-zones");
         if (zonesSection == null) {
             return;
         }
+
         for (String zoneId : zonesSection.getKeys(false)) {
             String path = "rtp-zones." + zoneId;
-            boolean enabled = this.plugin.getConfig().getBoolean(path + ".enabled", true);
-            if (!enabled) continue;
-            String zoneRegion = this.plugin.getConfig().getString(path + ".zone-region");
-            String zoneWorld = this.plugin.getConfig().getString(path + ".zone-world");
-            int cooldownTime = this.plugin.getConfig().getInt(path + ".cooldown-time", 60);
-            int minimumPlayers = this.plugin.getConfig().getInt(path + ".minimum-players", 1);
-            List<String> rtpWorlds = this.plugin.getConfig().getStringList(path + ".rtp-worlds");
-            if (zoneRegion == null || zoneWorld == null || rtpWorlds.isEmpty()) continue;
-            RTPZone zone = new RTPZone(zoneId, zoneRegion, zoneWorld, cooldownTime, minimumPlayers, rtpWorlds);
-            this.rtpZones.put(zoneId, zone);
+            if (!plugin.getConfig().getBoolean(path + ".enabled", true)) {
+                continue;
+            }
+
+            String zoneRegion = plugin.getConfig().getString(path + ".zone-region");
+            String zoneWorld = plugin.getConfig().getString(path + ".zone-world");
+            List<String> rtpWorlds = plugin.getConfig().getStringList(path + ".rtp-worlds");
+            if (zoneRegion == null || zoneWorld == null || rtpWorlds.isEmpty()) {
+                continue;
+            }
+
+            int cooldownTime = plugin.getConfig().getInt(path + ".cooldown-time", 60);
+            int minimumPlayers = plugin.getConfig().getInt(path + ".minimum-players", 1);
+            rtpZones.put(zoneId, new RTPZone(zoneId, zoneRegion, zoneWorld, cooldownTime, minimumPlayers, rtpWorlds));
         }
     }
 
     private void startAllZoneTimers() {
-        for (RTPZone zone : this.rtpZones.values()) {
-            if (this.zoneTimers.containsKey(zone.getId())) continue;
-            this.startGlobalTimer(zone);
+        for (RTPZone zone : rtpZones.values()) {
+            if (!zoneTimers.containsKey(zone.getId())) {
+                startGlobalTimer(zone);
+            }
         }
     }
 
-    private void startGlobalTimer(RTPZone zone) {
-        String zoneId = zone.getId();
-        int cooldownSeconds = zone.getCooldownTime();
-        int[] remaining = new int[]{cooldownSeconds};
-        ScheduledTask task = Bukkit.getGlobalRegionScheduler().runAtFixedRate(this.plugin, scheduledTask -> {
-            if (remaining[0] <= 0) {
-                ZoneGlobalTimer timer = this.zoneTimers.get(zoneId);
-                if (timer != null) {
-                    for (UUID pid : timer.playersInZone) {
-                        Player p = Bukkit.getPlayer(pid);
-                        if (p == null || !p.isOnline()) continue;
-                        this.teleportPlayerFromZone(p, zone);
-                    }
-                }
-                remaining[0] = zone.getCooldownTime();
-                ZoneGlobalTimer t = this.zoneTimers.get(zoneId);
-                if (t != null) {
-                    t.remainingSeconds = remaining[0];
-                }
-            } else {
-                remaining[0] = remaining[0] - 1;
-                ZoneGlobalTimer timer = this.zoneTimers.get(zoneId);
-                if (timer != null) {
-                    timer.remainingSeconds = remaining[0];
-                }
+    private ZoneGlobalTimer startGlobalTimer(RTPZone zone) {
+        ZoneGlobalTimer timer = new ZoneGlobalTimer(zone, zone.getCooldownTime());
+        zoneTimers.put(zone.getId(), timer);
+        timer.task = Bukkit.getGlobalRegionScheduler().runAtFixedRate(plugin, task -> tickZone(timer), 20L, 20L);
+        return timer;
+    }
+
+    private void tickZone(ZoneGlobalTimer timer) {
+        String zoneId = timer.zone.getId();
+        if (zoneTimers.get(zoneId) != timer) {
+            if (timer.task != null) {
+                timer.task.cancel();
             }
-        }, 20L, 20L);
-        ZoneGlobalTimer newTimer = new ZoneGlobalTimer(zone, task, cooldownSeconds);
-        this.zoneTimers.put(zoneId, newTimer);
+            return;
+        }
+
+        if (timer.remainingSeconds > 0) {
+            timer.remainingSeconds--;
+            return;
+        }
+
+        timer.remainingSeconds = timer.zone.getCooldownTime();
+        for (UUID playerId : timer.playersInZone) {
+            Player player = Bukkit.getPlayer(playerId);
+            if (player != null && player.isOnline()) {
+                teleportPlayerFromZone(player, timer.zone);
+            }
+        }
     }
 
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
-        this.updatePlayerZone(event.getPlayer());
+        updatePlayerZone(event.getPlayer());
     }
 
     @EventHandler
     public void onPlayerTeleport(PlayerTeleportEvent event) {
         Player player = event.getPlayer();
-        player.getScheduler().runDelayed(this.plugin, scheduledTask -> this.updatePlayerZone(player), null, 2L);
+        player.getScheduler().runDelayed(plugin, task -> updatePlayerZone(player), null, 2L);
     }
 
     @EventHandler
@@ -152,68 +147,76 @@ public class RTPZoneManager implements Listener {
             return;
         }
 
-        // OPTİMİZASYON: Yalnızca oyuncu FARKLI BİR BLOĞA geçtiğinde kontrol et (yaw/pitch ve sub-block hareketlerini yok say)
-        if (from.getBlockX() == to.getBlockX() &&
-                from.getBlockY() == to.getBlockY() &&
-                from.getBlockZ() == to.getBlockZ() &&
-                Objects.equals(from.getWorld(), to.getWorld())) {
+        // Sadece farklı bir bloğa geçildiğinde kontrol et (yaw/pitch ve blok içi hareketler yok sayılır).
+        boolean sameBlock = from.getBlockX() == to.getBlockX()
+                && from.getBlockY() == to.getBlockY()
+                && from.getBlockZ() == to.getBlockZ()
+                && Objects.equals(from.getWorld(), to.getWorld());
+        if (sameBlock) {
             return;
         }
 
-        this.updatePlayerZone(event.getPlayer());
+        updatePlayerZone(event.getPlayer());
     }
 
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
-        ZoneGlobalTimer timer;
         UUID playerId = event.getPlayer().getUniqueId();
-        String zoneId = this.playerZone.remove(playerId);
-        if (zoneId != null && (timer = this.zoneTimers.get(zoneId)) != null) {
+        String zoneId = playerZone.remove(playerId);
+        if (zoneId == null) {
+            return;
+        }
+
+        ZoneGlobalTimer timer = zoneTimers.get(zoneId);
+        if (timer != null) {
             timer.playersInZone.remove(playerId);
         }
     }
 
     private void updatePlayerZone(Player player) {
         UUID playerId = player.getUniqueId();
-        RTPZone zone = this.getZoneAtLocation(player);
+        RTPZone zone = getZoneAtLocation(player);
         String newZoneId = zone != null ? zone.getId() : null;
-        String oldZoneId = this.playerZone.get(playerId);
+        String oldZoneId = playerZone.get(playerId);
 
         if (Objects.equals(newZoneId, oldZoneId)) {
             return;
         }
 
         if (oldZoneId != null) {
-            ZoneGlobalTimer oldTimer = this.zoneTimers.get(oldZoneId);
+            ZoneGlobalTimer oldTimer = zoneTimers.get(oldZoneId);
             if (oldTimer != null) {
                 oldTimer.playersInZone.remove(playerId);
-                String leaveMessage = this.plugin.getLangConfig().getString("messages.zone-leave-message", "&fYou left the &c%zone% Zone&f!");
-                leaveMessage = leaveMessage.replace("%zone%", zone != null ? zone.getZoneRegion() : oldZoneId);
-                player.sendMessage(Hex.translateAllColorCodes(leaveMessage));
             }
+
+            RTPZone oldZone = getRTPZone(oldZoneId);
+            sendZoneMessage(player, "messages.zone-leave-message", "&fYou left the &c%zone% Zone&f!",
+                    oldZone != null ? oldZone.getZoneRegion() : oldZoneId);
         }
 
-        if (newZoneId != null) {
-            this.playerZone.put(playerId, newZoneId);
-            ZoneGlobalTimer timer = this.zoneTimers.get(newZoneId);
-            if (timer != null) {
-                timer.playersInZone.add(playerId);
-                String enterMessage = this.plugin.getLangConfig().getString("messages.zone-enter-message", "&fYou entered the &c%zone% Zone&f!");
-                enterMessage = enterMessage.replace("%zone%", zone.getZoneRegion());
-                player.sendMessage(Hex.translateAllColorCodes(enterMessage));
-            } else {
-                RTPZone newZone = this.getRTPZone(newZoneId);
-                if (newZone != null) {
-                    this.startGlobalTimer(newZone);
-                    ZoneGlobalTimer newTimer = this.zoneTimers.get(newZoneId);
-                    if (newTimer != null) {
-                        newTimer.playersInZone.add(playerId);
-                    }
-                }
-            }
-        } else {
-            this.playerZone.remove(playerId);
+        if (newZoneId == null) {
+            playerZone.remove(playerId);
+            return;
         }
+
+        playerZone.put(playerId, newZoneId);
+
+        ZoneGlobalTimer timer = zoneTimers.get(newZoneId);
+        if (timer == null) {
+            timer = startGlobalTimer(zone);
+        }
+
+        timer.playersInZone.add(playerId);
+        sendZoneMessage(player, "messages.zone-enter-message", "&fYou entered the &c%zone% Zone&f!",
+                zone.getZoneRegion());
+    }
+
+    private void sendZoneMessage(Player player, String path, String fallback, String zoneName) {
+        String message = plugin.getLangConfig().getString(path, fallback);
+        if (message == null) {
+            return;
+        }
+        player.sendMessage(Hex.translateAllColorCodes(message.replace("%zone%", zoneName)));
     }
 
     private void teleportPlayerFromZone(Player player, RTPZone zone) {
@@ -221,50 +224,58 @@ public class RTPZoneManager implements Listener {
         if (worlds.isEmpty()) {
             return;
         }
-        String worldName = worlds.get(this.random.nextInt(worlds.size()));
-        org.bukkit.World targetWorld = Bukkit.getWorld(worldName);
-        if (targetWorld == null) {
+
+        World world = Bukkit.getWorld(worlds.get(random.nextInt(worlds.size())));
+        if (world == null) {
             return;
         }
-        int arenaDistance = this.plugin.getConfig().getInt("rtp-zones." + zone.getId() + ".arena-distance", 10);
-        int glowingDuration = this.plugin.getConfig().getInt("rtp-zones." + zone.getId() + ".glowing-duration", 6);
-        this.rtpManager.findSafeLocationAsync(targetWorld).thenAccept(centerLocation -> {
-            if (centerLocation == null) {
-                player.getScheduler().run(this.plugin, task -> {}, null);
-                return;
+
+        String path = "rtp-zones." + zone.getId();
+        int arenaDistance = plugin.getConfig().getInt(path + ".arena-distance", 10);
+        int glowingDuration = plugin.getConfig().getInt(path + ".glowing-duration", 6);
+
+        rtpManager.findSafeLocationAsync(world).thenAccept(center -> {
+            if (center != null) {
+                findLocationInRadius(player, world, center, arenaDistance, glowingDuration);
             }
-            this.findLocationInRadius(player, targetWorld, centerLocation, arenaDistance, zone, glowingDuration);
         });
     }
 
-    private void findLocationInRadius(Player player, org.bukkit.World world, Location center, int radius, RTPZone zone, int glowingDuration) {
-        for (int attempt = 0; attempt < 20; ++attempt) {
-            int offsetX = this.random.nextInt(radius * 2) - radius;
-            int offsetZ = this.random.nextInt(radius * 2) - radius;
+    private void findLocationInRadius(Player player, World world, Location center, int radius, int glowingDuration) {
+        if (radius <= 0) {
+            teleportPlayer(player, center, glowingDuration);
+            return;
+        }
+
+        for (int attempt = 0; attempt < 20; attempt++) {
+            int offsetX = random.nextInt(radius * 2) - radius;
+            int offsetZ = random.nextInt(radius * 2) - radius;
             int x = center.getBlockX() + offsetX;
             int z = center.getBlockZ() + offsetZ;
             int y = world.getHighestBlockYAt(x, z) + 1;
-            Location location = new Location(world, (double)x + 0.5, (double)y, (double)z + 0.5);
+            Location location = new Location(world, x + 0.5, y, z + 0.5);
 
-            if (y <= world.getMinHeight() || y >= world.getMaxHeight() || !this.rtpManager.isLocationSafe(location)) continue;
+            if (y <= world.getMinHeight() || y >= world.getMaxHeight() || !rtpManager.isLocationSafe(location)) {
+                continue;
+            }
 
-            player.getScheduler().run(this.plugin, task -> player.teleportAsync(location).thenAccept(success -> {
-                if (Boolean.TRUE.equals(success)) {
-                    String teleportedMessage = this.plugin.getLangConfig().getString("messages.teleported-message", "&aSuccessfully teleported");
-                    this.rtpManager.playSound(player, "teleport_success");
-                    player.sendMessage(Hex.translateAllColorCodes(teleportedMessage));
-                    this.applyGlowingEffect(player, glowingDuration);
-                }
-            }), null);
+            teleportPlayer(player, location, glowingDuration);
             return;
         }
-        player.getScheduler().run(this.plugin, task -> player.teleportAsync(center).thenAccept(success -> {
-            if (Boolean.TRUE.equals(success)) {
-                String teleportedMessage = this.plugin.getLangConfig().getString("messages.teleported-message", "&aSuccessfully teleported");
-                this.rtpManager.playSound(player, "teleport_success");
-                player.sendMessage(Hex.translateAllColorCodes(teleportedMessage));
-                this.applyGlowingEffect(player, glowingDuration);
+
+        teleportPlayer(player, center, glowingDuration);
+    }
+
+    private void teleportPlayer(Player player, Location location, int glowingDuration) {
+        player.getScheduler().run(plugin, task -> player.teleportAsync(location).thenAccept(success -> {
+            if (!Boolean.TRUE.equals(success)) {
+                return;
             }
+
+            String message = plugin.getLangConfig().getString("messages.teleported-message", "&aSuccessfully teleported");
+            rtpManager.playSound(player, "teleport_success");
+            player.sendMessage(Hex.translateAllColorCodes(message));
+            applyGlowingEffect(player, glowingDuration);
         }), null);
     }
 
@@ -272,104 +283,95 @@ public class RTPZoneManager implements Listener {
         if (glowingDuration <= 0) {
             return;
         }
-        player.getScheduler().run(this.plugin, task -> {
-            player.setGlowing(true);
-            try {
-                PotionEffectType glow = PotionEffectType.GLOWING;
-                if (glow != null) {
-                    player.addPotionEffect(new PotionEffect(glow, glowingDuration * 20, 0, true, false, true));
-                }
-            } catch (Exception ignored) {}
 
-            player.getScheduler().runDelayed(this.plugin, removeTask -> {
+        player.getScheduler().run(plugin, task -> {
+            player.setGlowing(true);
+            player.getScheduler().runDelayed(plugin, removeTask -> {
                 if (player.isOnline()) {
                     player.setGlowing(false);
-                    try {
-                        PotionEffectType glow = PotionEffectType.GLOWING;
-                        if (glow != null) {
-                            player.removePotionEffect(glow);
-                        }
-                    } catch (Exception ignored) {}
                 }
-            }, null, (long)glowingDuration * 20L);
+            }, null, glowingDuration * 20L);
         }, null);
     }
 
-    public int getRemainingSeconds(Player player, String zoneId) {
-        ZoneGlobalTimer timer = this.zoneTimers.get(zoneId);
-        if (timer != null) {
-            return Math.max(0, timer.remainingSeconds);
-        }
-        return 0;
+    public int getRemainingSeconds(String zoneId) {
+        ZoneGlobalTimer timer = zoneTimers.get(zoneId);
+        return timer != null ? Math.max(0, timer.remainingSeconds) : 0;
     }
 
     public Map<String, RTPZone> getRTPZones() {
-        return this.rtpZones;
+        return rtpZones;
     }
 
     public RTPZone getRTPZone(String zoneId) {
-        return this.rtpZones.get(zoneId);
+        return rtpZones.get(zoneId);
     }
 
     /**
-     * OPTİMİZASYON: WorldGuard sorgusu döngünün dışına çıkarıldı.
-     * Artık kaç tane zone olursa olsun tek 1 WorldGuard lookup yapılır.
+     * WorldGuard sorgusu tek sefer yapılır ve sonuç tüm zone'lar için kullanılır.
      */
     public RTPZone getZoneAtLocation(Player player) {
-        if (this.rtpZones.isEmpty()) return null;
+        if (rtpZones.isEmpty()) {
+            return null;
+        }
 
-        Location loc = player.getLocation();
-        org.bukkit.World bukkitWorld = loc.getWorld();
-        if (bukkitWorld == null) return null;
+        Location location = player.getLocation();
+        World world = location.getWorld();
+        if (world == null) {
+            return null;
+        }
 
         try {
             RegionContainer container = WorldGuard.getInstance().getPlatform().getRegionContainer();
-            World editWorld = BukkitAdapter.adapt(bukkitWorld);
-            RegionManager regionManager = container.get(editWorld);
-            if (regionManager == null) return null;
-
-            BlockVector3 vector = BukkitAdapter.asBlockVector(loc);
-            ApplicableRegionSet regions = regionManager.getApplicableRegions(vector);
-
-            Set<String> regionIdsAtLoc = new HashSet<>();
-            for (ProtectedRegion region : regions) {
-                regionIdsAtLoc.add(region.getId().toLowerCase(Locale.ROOT));
+            RegionManager regionManager = container.get(BukkitAdapter.adapt(world));
+            if (regionManager == null) {
+                return null;
             }
 
-            if (regionIdsAtLoc.isEmpty()) return null;
+            BlockVector3 vector = BukkitAdapter.asBlockVector(location);
+            Set<String> regionIds = new HashSet<>();
+            for (ProtectedRegion region : regionManager.getApplicableRegions(vector)) {
+                regionIds.add(region.getId().toLowerCase(Locale.ROOT));
+            }
 
-            for (RTPZone zone : this.rtpZones.values()) {
-                if (zone.getZoneWorld().equalsIgnoreCase(bukkitWorld.getName()) &&
-                        regionIdsAtLoc.contains(zone.getZoneRegion().toLowerCase(Locale.ROOT))) {
+            if (regionIds.isEmpty()) {
+                return null;
+            }
+
+            String worldName = world.getName();
+            for (RTPZone zone : rtpZones.values()) {
+                if (zone.getZoneWorld().equalsIgnoreCase(worldName)
+                        && regionIds.contains(zone.getZoneRegion().toLowerCase(Locale.ROOT))) {
                     return zone;
                 }
             }
-        } catch (Exception e) {
-            return null;
+        } catch (Exception ignored) {
+            // WorldGuard hazır değilse zone tespiti yapılamaz.
         }
 
         return null;
     }
 
     public void reload() {
-        for (ZoneGlobalTimer timer : this.zoneTimers.values()) {
-            if (timer.task == null) continue;
-            timer.task.cancel();
+        for (ZoneGlobalTimer timer : zoneTimers.values()) {
+            if (timer.task != null) {
+                timer.task.cancel();
+            }
         }
-        this.zoneTimers.clear();
-        this.playerZone.clear();
-        this.loadRTPZones();
-        this.startAllZoneTimers();
-        if (this.expansion != null) {
-            this.expansion.close();
-            this.expansion = new RTPExpansion();
-            this.expansion.register();
+        zoneTimers.clear();
+        playerZone.clear();
+
+        loadRTPZones();
+        startAllZoneTimers();
+
+        if (expansion != null) {
+            expansion.unregister();
+            expansion = null;
         }
+        registerPlaceholderAPI();
     }
 
     private class RTPExpansion extends PlaceholderExpansion {
-        private RTPExpansion() {}
-
         @NotNull
         @Override
         public String getIdentifier() {
@@ -385,7 +387,7 @@ public class RTPZoneManager implements Listener {
         @NotNull
         @Override
         public String getVersion() {
-            return RTPZoneManager.this.plugin.getDescription().getVersion();
+            return plugin.getDescription().getVersion();
         }
 
         @Override
@@ -399,37 +401,29 @@ public class RTPZoneManager implements Listener {
             if (player == null) {
                 return "";
             }
+
             if (identifier.startsWith("zone_countdown_")) {
                 String zoneId = identifier.substring("zone_countdown_".length());
-                int remaining = RTPZoneManager.this.getRemainingSeconds(player, zoneId);
-                return String.valueOf(remaining);
+                return String.valueOf(getRemainingSeconds(zoneId));
             }
+
             if (identifier.startsWith("zone_name_")) {
                 String zoneId = identifier.substring("zone_name_".length());
-                RTPZone zone = RTPZoneManager.this.getRTPZone(zoneId);
-                if (zone != null) {
-                    return zone.getZoneRegion();
-                }
-                return "unknown";
+                RTPZone zone = getRTPZone(zoneId);
+                return zone != null ? zone.getZoneRegion() : "unknown";
             }
 
-            // OPTİMİZASYON: Placeholder requestlerinde WorldGuard çağırmak yerine cache Map'imizden okunur.
+            // WorldGuard'a gitmeden cache'lenen zone bilgisi kullanılır.
+            String zoneId = playerZone.get(player.getUniqueId());
             if (identifier.equals("current_zone")) {
-                String zoneId = RTPZoneManager.this.playerZone.get(player.getUniqueId());
                 return zoneId != null ? zoneId : "none";
             }
-            if (identifier.equals("current_zone_cooldown")) {
-                String zoneId = RTPZoneManager.this.playerZone.get(player.getUniqueId());
-                if (zoneId != null) {
-                    return String.valueOf(RTPZoneManager.this.getRemainingSeconds(player, zoneId));
-                }
-                return "0";
-            }
-            return null;
-        }
 
-        public void close() {
-            unregister();
+            if (identifier.equals("current_zone_cooldown")) {
+                return zoneId != null ? String.valueOf(getRemainingSeconds(zoneId)) : "0";
+            }
+
+            return null;
         }
     }
 
@@ -441,7 +435,8 @@ public class RTPZoneManager implements Listener {
         private final int minimumPlayers;
         private final List<String> rtpWorlds;
 
-        public RTPZone(String id, String zoneRegion, String zoneWorld, int cooldownTime, int minimumPlayers, List<String> rtpWorlds) {
+        public RTPZone(String id, String zoneRegion, String zoneWorld, int cooldownTime, int minimumPlayers,
+                       List<String> rtpWorlds) {
             this.id = id;
             this.zoneRegion = zoneRegion;
             this.zoneWorld = zoneWorld;
@@ -451,41 +446,39 @@ public class RTPZoneManager implements Listener {
         }
 
         public String getId() {
-            return this.id;
+            return id;
         }
 
         public String getZoneRegion() {
-            return this.zoneRegion;
+            return zoneRegion;
         }
 
         public String getZoneWorld() {
-            return this.zoneWorld;
+            return zoneWorld;
         }
 
         public int getCooldownTime() {
-            return this.cooldownTime;
+            return cooldownTime;
         }
 
         public int getMinimumPlayers() {
-            return this.minimumPlayers;
+            return minimumPlayers;
         }
 
         public List<String> getRtpWorlds() {
-            return this.rtpWorlds;
+            return rtpWorlds;
         }
     }
 
     private static class ZoneGlobalTimer {
-        final RTPZone zone;
-        final ScheduledTask task;
-        int remainingSeconds;
-        final Set<UUID> playersInZone;
+        private final RTPZone zone;
+        private final Set<UUID> playersInZone = ConcurrentHashMap.newKeySet();
+        private volatile int remainingSeconds;
+        private volatile ScheduledTask task;
 
-        ZoneGlobalTimer(RTPZone zone, ScheduledTask task, int remainingSeconds) {
+        ZoneGlobalTimer(RTPZone zone, int remainingSeconds) {
             this.zone = zone;
-            this.task = task;
             this.remainingSeconds = remainingSeconds;
-            this.playersInZone = ConcurrentHashMap.newKeySet();
         }
     }
 }

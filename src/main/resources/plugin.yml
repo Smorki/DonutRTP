@@ -1,21 +1,26 @@
-name: DonutRtp
-version: '1.5'
-main: smorki.rtp.RTP
-api-version: '1.21'
-description: DonutRtp Random Teleport Plugin
-author: smorki
-discord: .smorki
-folia-supported: true
-softdepend: [LuckPerms]
-
-commands:
-  rtp:
-  rtpqueue:
-
-permissions:
-  rtp.use:
-    default: true
-  rtp.admin:
-    default: op
-  rtp.bypass:
+name: DonutRtp
+version: '1.5.2'
+main: smorki.rtp.RTP
+api-version: '1.21'
+description: DonutRtp Random Teleport Plugin
+author: smorki
+discord: .smorki
+folia-supported: true
+softdepend:
+  - LuckPerms
+  - WorldGuard
+  - PlaceholderAPI
+
+commands:
+  rtp:
+    description: Opens the random teleport menu.
+  rtpqueue:
+    description: Opens the RTP queue menu.
+
+permissions:
+  rtp.use:
+    default: true
+  rtp.admin:
+    default: op
+  rtp.bypass:
     default: op

@@ -1,75 +1,80 @@
-####################################################################
-#                                                                  #
-#                     DONUT RTP v1.5                              #
-#                                                                  #
-####################################################################
-# This Plugin is from Smorki
-
-
 # DONUT RTP - Random Teleport Plugin
 
+# Blocks that can never be used as a teleport target.
+blacklisted-blocks:
+  - LAVA
+  - WATER
 
-#
-blacklisted-blocks:
-  - LAVA
-  - WATER
-blacklisted-biomes:
-  - BEACH
-#The range you're allowed to walk to not cancel teleport.
-allowed-walk-range: 3
-#the cooldown time in seconds
-wait-time-seconds: 5
-#cooldown time in seconds
-default-cooldown-seconds: 60
-#how many locations should we calculate ahead?
-#increase this if you get "We couldn't find a safe location!" often
-#if you are preparing to open the server for a bunch of players, it can be a good idea to set this higher
-pregenerate-location-amount: 10
-#these effects will be given when a player random teleports.
-effects-on-random-teleport:
-  '1':
-    type: ABSORPTION
-    level: 10
-    seconds: 10
-world-settings:
-  overworld-region:
-    world: world
-    min-x: -50000
-    max-x: 50000
-    min-z: -50000
-    max-z: 50000
-  nether-region:
-    world: world_nether
-    min-x: -50000
-    max-x: 50000
-    min-z: -50000
-    max-z: 50000
-  end-region:
-    world: world_the_end
-    min-x: -50000
-    max-x: 50000
-    min-z: -50000
-    max-z: 50000
-#This require WorldGuard to work.
-#Placeholder for countdown: %donutrtp_zone_countdown_<name>%
-rtp-zones:
-  '1':
-    enabled: true
-    #The worldguard region name.
-    zone-region: rtpzone
-    zone-world: world
-    #This is in seconds.
-    cooldown-time: 60
-    minimum-players: 1
-    arena-distance: 10
-    glowing-duration: 6
-    #The world it's going to random teleport.
-    rtp-worlds:
-      - world
-sound:
-  teleport_cooldown: block.note_block.pling
-  teleporting: entity.enderman.teleport
-  button_click: ui.button.click
-  teleport_success: entity.player.levelup
-  teleport_fail: entity.villager.no
+# Biomes that can never be used as a teleport target.
+blacklisted-biomes:
+  - BEACH
+
+# Seconds the player has to stand still before teleporting.
+wait-time-seconds: 5
+
+# How far a player may move during the countdown.
+teleport-distance: 0.3
+
+# Default cooldown in seconds for worlds without an RTP zone.
+default-cooldown-seconds: 60
+
+# How many locations to try before giving up.
+# Increase this if "No location found" happens too often.
+pregenerate-location-amount: 10
+
+# Effects applied after a random teleport.
+effects-on-random-teleport:
+  '1':
+    type: ABSORPTION
+    level: 10
+    seconds: 10
+
+world-settings:
+  overworld-region:
+    world: world
+    min-x: -50000
+    max-x: 50000
+    min-z: -50000
+    max-z: 50000
+
+  nether-region:
+    world: world_nether
+    min-x: -50000
+    max-x: 50000
+    min-z: -50000
+    max-z: 50000
+
+  end-region:
+    world: world_the_end
+    min-x: -50000
+    max-x: 50000
+    min-z: -50000
+    max-z: 50000
+
+# RTP zones require WorldGuard.
+# Countdown placeholder: %donutrtp_zone_countdown_<name>%
+rtp-zones:
+  '1':
+    enabled: true
+
+    # The WorldGuard region name.
+    zone-region: rtpzone
+    zone-world: world
+
+    # Seconds between automatic teleports.
+    cooldown-time: 60
+    minimum-players: 1
+    arena-distance: 10
+    glowing-duration: 6
+
+    # Worlds the zone can teleport players to.
+    rtp-worlds:
+      - world
+
+sound:
+  teleport_cooldown: block.note_block.pling
+  teleporting: entity.enderman.teleport
+  button_click: ui.button.click
+  teleport_success: entity.player.levelup
+  teleport_fail: entity.villager.no
   reload: entity.experience_orb.pickup

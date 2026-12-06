@@ -1,209 +1,186 @@
-/*
- * Decompiled with CFR 0.152.
- * 
- * Could not load the following classes:
- *  io.papermc.paper.threadedregions.scheduler.ScheduledTask
- *  org.bukkit.Bukkit
- *  org.bukkit.command.Command
- *  org.bukkit.command.CommandExecutor
- *  org.bukkit.command.CommandSender
- *  org.bukkit.command.PluginCommand
- *  org.bukkit.command.TabCompleter
- *  org.bukkit.configuration.file.FileConfiguration
- *  org.bukkit.configuration.file.YamlConfiguration
- *  org.bukkit.entity.Player
- *  org.bukkit.event.Listener
- *  org.bukkit.plugin.Plugin
- *  org.bukkit.plugin.java.JavaPlugin
- */
 package smorki.rtp;
 
-import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import java.io.File;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
-import org.bukkit.Bukkit;
+import java.util.Locale;
+import org.bstats.bukkit.Metrics;
 import org.bukkit.command.Command;
-import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
-import org.bukkit.event.Listener;
-import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.java.JavaPlugin;
 import smorki.rtp.Manager.RTPManager;
 import smorki.rtp.gui.QueueGUI;
 import smorki.rtp.gui.RTPGui;
 
-public class RTP
-extends JavaPlugin
-implements TabCompleter {
+public class RTP extends JavaPlugin implements TabCompleter {
+    private static final int BSTATS_PLUGIN_ID = 34491;
+    private static final String LANG_FILE_NAME = "lang.yml";
+
     private RTPManager rtpManager;
     private RTPGui rtpGui;
     private QueueGUI queueGUI;
     private FileConfiguration langConfig;
-    private final ConcurrentHashMap<Integer, ScheduledTask> runningTasks = new ConcurrentHashMap();
-    private final AtomicInteger taskCounter = new AtomicInteger(0);
 
+    @Override
     public void onEnable() {
-        boolean created;
-        boolean created2;
-        if (this.getDataFolder().exists() || !(created2 = this.getDataFolder().mkdirs())) {
-            // empty if block
+        createDataFolders();
+        printBanner();
+        saveDefaultConfig();
+        saveDefaultLangConfig();
+
+        rtpManager = new RTPManager(this);
+        rtpGui = new RTPGui(this, rtpManager);
+        queueGUI = new QueueGUI(this);
+
+        getServer().getPluginManager().registerEvents(rtpGui, this);
+        getServer().getPluginManager().registerEvents(queueGUI, this);
+
+        PluginCommand rtpCommand = getCommand("rtp");
+        if (rtpCommand != null) {
+            rtpCommand.setExecutor(this);
+            rtpCommand.setTabCompleter(this);
         }
-        this.getLogger().info("");
-        this.getLogger().info("  ╔══════════════════════════════════════════════════╗");
-        this.getLogger().info("  ║                                                  ║");
-        this.getLogger().info("  ║        D O N U T     R T P     v" + this.getDescription().getVersion() + "              ║");
-        this.getLogger().info("  ║             engineered by smorki                 ║");
-        this.getLogger().info("  ║                                                  ║");
-        this.getLogger().info("  ╚══════════════════════════════════════════════════╝");
-        this.getLogger().info("");
-        this.saveDefaultConfig();
-        this.saveDefaultLangConfig();
-        File guiFolder = new File(this.getDataFolder(), "gui");
-        if (guiFolder.exists() || !(created = guiFolder.mkdirs())) {
-            // empty if block
+        registerQueueCommand();
+
+        new Metrics(this, BSTATS_PLUGIN_ID);
+    }
+
+    private void createDataFolders() {
+        createFolder(getDataFolder());
+        createFolder(new File(getDataFolder(), "gui"));
+    }
+
+    private void createFolder(File folder) {
+        if (!folder.exists() && !folder.mkdirs()) {
+            getLogger().warning("Could not create folder: " + folder.getPath());
         }
-        this.rtpManager = new RTPManager(this);
-        this.rtpGui = new RTPGui(this, this.rtpManager);
-        this.queueGUI = new QueueGUI(this);
-        this.getServer().getPluginManager().registerEvents((Listener)this.rtpGui, (Plugin)this);
-        this.getServer().getPluginManager().registerEvents((Listener)this.queueGUI, (Plugin)this);
-        this.getCommand("rtp").setExecutor((CommandExecutor)this);
-        this.getCommand("rtp").setTabCompleter((TabCompleter)this);
-        PluginCommand queueCommand = this.getCommand("rtpqueue");
-        if (queueCommand != null) {
-            queueCommand.setExecutor((sender, command, label, args) -> {
-                if (!(sender instanceof Player)) {
-                    sender.sendMessage(this.rtpManager.getMessage("player-only"));
-                    return true;
-                }
-                Player player = (Player)sender;
-                if (!player.hasPermission("rtp.use")) {
-                    player.sendMessage(this.rtpManager.getMessage("messages.no-permission"));
-                    return true;
-                }
-                this.queueGUI.openQueueGUI(player);
+    }
+
+    private void printBanner() {
+        getLogger().info("");
+        getLogger().info("  ╔══════════════════════════════════════════════════╗");
+        getLogger().info("  ║                                                  ║");
+        getLogger().info("  ║        D O N U T     R T P     v" + getDescription().getVersion() + "              ║");
+        getLogger().info("  ║             engineered by smorki                 ║");
+        getLogger().info("  ║                                                  ║");
+        getLogger().info("  ╚══════════════════════════════════════════════════╝");
+        getLogger().info("");
+    }
+
+    private void registerQueueCommand() {
+        PluginCommand queueCommand = getCommand("rtpqueue");
+        if (queueCommand == null) {
+            return;
+        }
+
+        queueCommand.setExecutor((sender, command, label, args) -> {
+            if (!(sender instanceof Player player)) {
+                sender.sendMessage(rtpManager.getMessage("player-only"));
                 return true;
-            });
-        }
+            }
+            if (!player.hasPermission("rtp.use")) {
+                player.sendMessage(rtpManager.getMessage("no-permission"));
+                return true;
+            }
+            queueGUI.openQueueGUI(player);
+            return true;
+        });
     }
 
     private void saveDefaultLangConfig() {
-        File langFile = new File(this.getDataFolder(), "lang.yml");
+        File langFile = new File(getDataFolder(), LANG_FILE_NAME);
         if (!langFile.exists()) {
-            this.saveResource("lang.yml", false);
+            saveResource(LANG_FILE_NAME, false);
         }
-        this.reloadLangConfig();
+        reloadLangConfig();
     }
 
     public void reloadLangConfig() {
-        File langFile = new File(this.getDataFolder(), "lang.yml");
-        this.langConfig = YamlConfiguration.loadConfiguration((File)langFile);
+        File langFile = new File(getDataFolder(), LANG_FILE_NAME);
+        langConfig = YamlConfiguration.loadConfiguration(langFile);
     }
 
     public FileConfiguration getLangConfig() {
-        return this.langConfig;
+        return langConfig;
     }
 
     public void runAtPlayer(Player player, Runnable task) {
-        if (player.isOnline()) {
-            player.getScheduler().run((Plugin)this, scheduledTask -> task.run(), null);
-        }
+        player.getScheduler().run(this, scheduledTask -> task.run(), null);
     }
 
-    public Object runGlobalTimer(Runnable task, long delay, long period) {
-        int taskId = this.taskCounter.incrementAndGet();
-        ScheduledTask scheduledTask = Bukkit.getGlobalRegionScheduler().runAtFixedRate((Plugin)this, scheduledTask1 -> task.run(), Math.max(1L, delay), period);
-        this.runningTasks.put(taskId, scheduledTask);
-        return taskId;
-    }
-
-    public void cancelTask(Object task) {
-        if (task == null) {
-            return;
-        }
-        if (task instanceof Integer) {
-            Integer taskId = (Integer)task;
-            ScheduledTask scheduledTask = this.runningTasks.remove(taskId);
-            if (scheduledTask != null) {
-                scheduledTask.cancel();
-            }
-        } else if (task instanceof ScheduledTask) {
-            ((ScheduledTask)task).cancel();
-        }
-    }
-
+    @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (command.getName().equalsIgnoreCase("rtp")) {
-            if (args.length > 0 && args[0].equalsIgnoreCase("reload")) {
-                if (!sender.hasPermission("rtp.admin")) {
-                    sender.sendMessage(this.rtpManager.getMessage("messages.no-permission"));
-                    return true;
-                }
-                this.reloadConfig();
-                this.reloadLangConfig();
-                this.rtpGui.reloadGuiConfig();
-                this.queueGUI.reloadQueueConfig();
-                this.rtpManager.reloadConfig();
-                if (sender instanceof Player) {
-                    this.rtpManager.playSound((Player)sender, "reload");
-                }
-                sender.sendMessage(this.rtpManager.getActionBar("reload"));
+        if (!command.getName().equalsIgnoreCase("rtp")) {
+            return false;
+        }
+
+        if (args.length > 0 && args[0].equalsIgnoreCase("reload")) {
+            if (!sender.hasPermission("rtp.admin")) {
+                sender.sendMessage(rtpManager.getMessage("no-permission"));
                 return true;
             }
-            if (!(sender instanceof Player)) {
-                sender.sendMessage(this.rtpManager.getMessage("messages.player-only"));
-                return true;
+
+            reloadConfig();
+            reloadLangConfig();
+            rtpGui.reloadGuiConfig();
+            queueGUI.reloadQueueConfig();
+            rtpManager.reloadConfig();
+
+            if (sender instanceof Player player) {
+                rtpManager.playSound(player, "reload");
             }
-            Player player = (Player)sender;
-            if (!player.hasPermission("rtp.use")) {
-                sender.sendMessage(this.rtpManager.getMessage("messages.no-permission"));
-                return true;
-            }
-            this.rtpGui.openRTPGui(player);
+            sender.sendMessage(rtpManager.getActionBar("reload"));
             return true;
         }
-        return false;
+
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage(rtpManager.getMessage("player-only"));
+            return true;
+        }
+        if (!player.hasPermission("rtp.use")) {
+            player.sendMessage(rtpManager.getMessage("no-permission"));
+            return true;
+        }
+
+        rtpGui.openRTPGui(player);
+        return true;
     }
 
+    @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        ArrayList<String> completions = new ArrayList<String>();
-        if (command.getName().equalsIgnoreCase("rtp") && args.length == 1 && sender.hasPermission("rtp.admin") && "reload".startsWith(args[0].toLowerCase())) {
-            completions.add("reload");
+        if (command.getName().equalsIgnoreCase("rtp")
+                && args.length == 1
+                && sender.hasPermission("rtp.admin")
+                && "reload".startsWith(args[0].toLowerCase(Locale.ROOT))) {
+            return List.of("reload");
         }
-        return completions;
+        return List.of();
     }
 
+    @Override
     public void onDisable() {
-        for (ScheduledTask task : this.runningTasks.values()) {
-            if (task == null) continue;
-            task.cancel();
+        if (queueGUI == null) {
+            return;
         }
-        this.runningTasks.clear();
-        if (this.queueGUI != null) {
-            for (Player player : this.getServer().getOnlinePlayers()) {
-                this.queueGUI.playerQuit(player);
-            }
+
+        for (Player player : getServer().getOnlinePlayers()) {
+            queueGUI.playerQuit(player);
         }
     }
 
     public RTPManager getRtpManager() {
-        return this.rtpManager;
+        return rtpManager;
     }
 
     public RTPGui getRtpGui() {
-        return this.rtpGui;
+        return rtpGui;
     }
 
     public QueueGUI getQueueGUI() {
-        return this.queueGUI;
+        return queueGUI;
     }
 }
-
